@@ -18,6 +18,8 @@ mod image_view;
 mod natural_ui;
 mod parity_ui;
 mod preferences;
+#[cfg(windows)]
+mod recovery;
 use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver, SyncSender},
@@ -38,6 +40,8 @@ enum SaveOrigin {
 }
 
 struct App {
+    #[cfg(windows)]
+    recovery: recovery::Recovery,
     preferences_path: Option<PathBuf>,
     saved_preferences: preferences::Preferences,
     preferences_checked: std::time::Instant,
@@ -218,6 +222,8 @@ impl App {
             save_folder: None,
             save_sequence: 1,
             view: Default::default(),
+            #[cfg(windows)]
+            recovery: Default::default(),
             fake_only: false,
             fake_until: None,
             devices: vec![],
@@ -406,6 +412,10 @@ impl App {
                 }
                 self.revision = id;
                 self.measurement.reset();
+                #[cfg(windows)]
+                if let Some(requested) = &source {
+                    self.recovery.remember(requested);
+                }
                 self.source = source;
                 self.control_error = None;
                 self.paused = false;
@@ -908,6 +918,10 @@ fn main() -> eframe::Result {
     }
     let worker = Worker::new();
     let mut guardian = worker.guardian();
+    #[cfg(windows)]
+    let pending = std::sync::Arc::<std::sync::OnceLock<recovery::Review>>::default();
+    #[cfg(windows)]
+    let approval = pending.clone();
     // Safe Rust unwind contract: discard App/GUI state; never reuse it after
     // unwind. Only the separately owned Worker continues collection.
     // Abort, OOM and external kill cannot be caught.
@@ -927,13 +941,28 @@ fn main() -> eframe::Result {
                     .with_min_inner_size([520., 360.]),
                 ..Default::default()
             },
-            Box::new(move |cc| Ok(Box::new(App::new_with_worker(&cc.egui_ctx, worker)))),
+            Box::new(move |cc| {
+                let app = App::new_with_worker(&cc.egui_ctx, worker);
+                #[cfg(windows)]
+                let app = {
+                    let mut app = app;
+                    app.recovery.approved = approval;
+                    app
+                };
+                Ok(Box::new(app))
+            }),
         )
     }));
     if !matches!(&result, Ok(Ok(()))) {
         guardian.gui_failed();
     }
-    guardian.wait(); // after teardown, never in painting or startup
+    let _final_state = guardian.wait(); // after teardown, never in painting or startup
+    #[cfg(windows)]
+    if matches!(&result, Ok(Ok(())))
+        && let Some(review) = pending.get()
+    {
+        review.after_shutdown(&_final_state);
+    }
     match result {
         Ok(result) => result,
         Err(payload) => std::panic::resume_unwind(payload),

@@ -108,7 +108,11 @@ fn main() {
                     &std::fs::read(root.join("frozen.png.capture/metadata.json")).unwrap(),
                 )
                 .unwrap();
-                assert_eq!(m, f.metadata);
+                // The process-local receive instant is never serialized.
+                let mut expected = f.metadata.clone();
+                let observation = expected.measurement.as_mut().unwrap();
+                assert!(observation.received_at.take().is_some());
+                assert_eq!(m, expected);
             }
             println!(
                 "{}",

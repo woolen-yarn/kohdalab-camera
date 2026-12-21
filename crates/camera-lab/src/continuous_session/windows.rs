@@ -74,6 +74,11 @@ impl Identity {
         }
         Ok(())
     }
+    pub fn interlock_path(&self) -> io::Result<PathBuf> {
+        self.validate()?;
+        let root = crate::coordination::user_root().map_err(io::Error::other)?;
+        Ok(root.join(format!("{}.lock", hex(self.key().as_bytes()))))
+    }
     fn key(&self) -> String {
         format!(
             "0547:4d33:{}:{}",
@@ -1330,7 +1335,7 @@ pub fn helper_dispatch(mode: String, mut c: os::Child) -> i32 {
     let mut stop = c.stop;
     // Started before bootstrap. Any malformed/lost STOP channel cancels safely.
     let watcher = thread::spawn(move || {
-        let result = stop.record(Instant::now() + Duration::from_secs(86400), &stop_cancel);
+        let result = stop.stop_record(IO, &stop_cancel);
         stopping.store(true, Ordering::Release);
         if let Some(monitor) = watcher_target
             .lock()

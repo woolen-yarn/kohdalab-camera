@@ -52,6 +52,14 @@ reconnection to that camera and shows the steps below in **Error details**. Per-
 interlocks are `%LOCALAPPDATA%\CameraLab\device-interlocks-v1\<device-key>.lock`;
 an older `physical-camera.lock` beside the executable blocks startup the same way.
 
+### Recover camera
+
+If **Recover camera…** appears in **Error details**, review the failure and wait for capture and saving to finish. Only the person responsible for the PC and camera should continue. Confirm that no other application is using the GR300, check the USB port in the dialog, select the confirmation box and choose **Archive and restart**. Camera closes, checks the device and running processes, and archives the matching interlock and recovery record under `%LOCALAPPDATA%\CameraLab\recovery`. Select **Load camera** to resume. Capture does not start automatically.
+
+If the button is unavailable, the lock changed, or the device cannot be identified, preserve the evidence and use the manual procedure below. The button does not move legacy locks.
+
+### Manual recovery
+
 Three different things must not be confused:
 
 1. **Normal end.** A Disconnect or Close that reports verified cleanup removes
@@ -202,6 +210,14 @@ startup は bounded saved preference を load して camera を asynchronous に
 ### 異常終了後の復旧
 
 クラッシュ、強制終了、停電、cleanup の未証明により protective interlock が残ることがあります。これは意図的に保持され、application はその camera への再接続をすべて拒否し、**Error details** に次の手順を表示します。session ごとの interlock は `%LOCALAPPDATA%\CameraLab\device-interlocks-v1\<device-key>.lock` です。executable の隣にある旧 `physical-camera.lock` も同様に startup を止めます。
+
+### 本体からの復旧
+
+**Error details** に **Recover camera…** が表示されたら、エラー内容を確認し、撮影と保存の終了を待ちます。ここからは PC とカメラの担当者が操作してください。他のアプリが GR300 を使用していないことと画面の USB ポートを確認し、チェックを入れて **Archive and restart** を選びます。Camera が終了し、機器とプロセスの状態を確認してから、対応する保護ロックと復旧記録を `%LOCALAPPDATA%\CameraLab\recovery` に退避します。機器選択画面に戻ったら **Load camera** を押してください。撮影は自動で始まりません。
+
+ボタンが使えない場合、ロックが変わった場合、機器を特定できない場合は、証跡を保管して次の手動手順に進んでください。旧形式のロックはボタンでは移動しません。
+
+### 手動での復旧
 
 次の三つを混同しないでください。
 
