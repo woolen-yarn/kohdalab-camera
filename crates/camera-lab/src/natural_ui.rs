@@ -167,7 +167,11 @@ impl App {
             let mut geometry = None;
             let ctx = root.ctx().clone();
             egui::Panel::top("failure-details").show_inside(root, |ui| {
-                ui.colored_label(egui::Color32::LIGHT_RED, "Operation error · Error details");
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(egui::Color32::LIGHT_RED, "Operation error · Error details");
+                    #[cfg(windows)]
+                    self.recovery_button(ui);
+                });
                 ui.add(egui::Label::new(&self.session.persistence).wrap());
                 let summary = self.pinned_failure_summary();
                 let summary = ui.add(egui::Label::new(summary).truncate());

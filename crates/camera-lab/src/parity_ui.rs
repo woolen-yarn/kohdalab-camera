@@ -113,6 +113,8 @@ impl App {
         force_dark(&ctx);
         self.sync_stage(&ctx);
         self.failure_visibility(root);
+        #[cfg(windows)]
+        self.recovery_dialog(&ctx);
         if self.picker {
             self.selector_ui(root);
             return;

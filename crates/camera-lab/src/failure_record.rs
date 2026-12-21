@@ -22,7 +22,7 @@ fn text(s: &str) -> serde_json::Value {
 fn settings(s: crate::controls::Settings) -> serde_json::Value {
     serde_json::json!({"mode":s.mode.profile().id,"geometry":s.dimensions(),"exposure_rows":s.exposure_rows,"gain_eighths":s.gain_eighths})
 }
-pub(crate) fn record(s: &Snapshot, kind: &str) -> Vec<u8> {
+pub fn record(s: &Snapshot, kind: &str) -> Vec<u8> {
     let l = s.lifecycle.as_ref();
     let value = serde_json::json!({"schema":3,"candidate":CANDIDATE,"kind":kind,
         "source_identity":include_str!("../../../RECORDER-SOURCE-ID" ).trim(),

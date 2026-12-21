@@ -1,5 +1,10 @@
 # Changelog / 変更履歴
 
+## 1.0.8
+
+- On Windows, waiting for a STOP command no longer ends a healthy session after 24 hours. Cancellation, broken pipes and incomplete commands still trigger shutdown. / Windows で停止命令を待つ処理が、正常な撮影を24時間で終了させる問題を修正しました。キャンセル、通信断、不完全な命令の検出時は引き続き停止します。
+- When reconnection is blocked, the responsible operator can review and archive a retained GR300 interlock from **Error details**. Camera returns to device selection without starting capture. / 再接続が無効になった場合、担当者は **Error details** から GR300 の保護ロックを確認して退避できます。復旧後は機器選択画面に戻り、撮影は自動で始まりません。
+
 ## 1.0.7
 
 - Enforce Rust Clippy and Python SDK style checks in CI, and separate session regression tests into dedicated files. / CI で Rust の Clippy と Python SDK のコードスタイルを検査し、セッションの回帰テストを別ファイルに分離しました。

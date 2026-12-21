@@ -85,10 +85,14 @@ impl Cancel {
     }
 }
 pub fn timely(cancel: &Cancel, now: Instant, deadline: Instant) -> io::Result<()> {
+    check_io(cancel, now, Some(deadline))
+}
+
+fn check_io(cancel: &Cancel, now: Instant, deadline: Option<Instant>) -> io::Result<()> {
     if cancel.cancelled() {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    if now >= deadline {
+    if deadline.is_some_and(|end| now >= end) {
         return cancel.reject(io::ErrorKind::TimedOut);
     }
     Ok(())
@@ -118,7 +122,7 @@ static QUALIFICATION_POST_READ_PAUSE_MS: std::sync::atomic::AtomicU64 =
 struct Request {
     storage: Vec<u8>,
     write: bool,
-    deadline: Instant,
+    deadline: Option<Instant>,
     cancel: Cancel,
 }
 struct Completion {
@@ -151,7 +155,7 @@ impl IoWorker {
             .spawn(move || {
                 while let Ok(mut request) = input.recv() {
                     let result = (|| {
-                        timely(&request.cancel, Instant::now(), request.deadline)?;
+                        check_io(&request.cancel, Instant::now(), request.deadline)?;
                         let mut n = 0;
                         // SAFETY: synchronous directional pipe, initialized owned
                         // allocation and count stay live on this worker through the
@@ -187,7 +191,7 @@ impl IoWorker {
                                 std::thread::sleep(Duration::from_millis(ms));
                             }
                         }
-                        timely(&request.cancel, Instant::now(), request.deadline)?;
+                        check_io(&request.cancel, Instant::now(), request.deadline)?;
                         result
                     })();
                     if output
@@ -241,11 +245,11 @@ fn transfer(
     slot: &mut Option<IoWorker>,
     buf: &mut [u8],
     write: bool,
-    deadline: Instant,
+    deadline: Option<Instant>,
     cancel: &Cancel,
     expected_eof: bool,
 ) -> io::Result<usize> {
-    timely(cancel, Instant::now(), deadline)?;
+    check_io(cancel, Instant::now(), deadline)?;
     if buf.len() > 1_048_576 {
         return cancel.reject(io::ErrorKind::InvalidInput);
     }
@@ -276,7 +280,7 @@ fn transfer(
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (),
         }
         if failure.is_none() {
-            if let Err(e) = timely(cancel, Instant::now(), deadline) {
+            if let Err(e) = check_io(cancel, Instant::now(), deadline) {
                 failure = Some(e);
             }
         }
@@ -290,7 +294,7 @@ fn transfer(
         slot.take();
         return Err(e);
     }
-    if let Err(e) = timely(cancel, Instant::now(), deadline) {
+    if let Err(e) = check_io(cancel, Instant::now(), deadline) {
         slot.take();
         return Err(e);
     }
@@ -324,7 +328,7 @@ impl Writer {
                 &mut self.2,
                 &mut copy,
                 true,
-                deadline,
+                Some(deadline),
                 cancel,
                 false,
             );
@@ -360,7 +364,7 @@ impl Reader {
                 &mut self.2,
                 &mut bytes[used..],
                 false,
-                deadline,
+                Some(deadline),
                 cancel,
                 false,
             );
@@ -380,6 +384,25 @@ impl Reader {
         Ok(())
     }
     pub fn record(&mut self, deadline: Instant, cancel: &Cancel) -> io::Result<[u8; 128]> {
+        self.read_record(Some(deadline), Duration::ZERO, cancel)
+    }
+
+    /// Silence on the dedicated STOP pipe is normal for the entire session.
+    /// Cancellation and pipe loss still interrupt the very first read.
+    pub fn stop_record(
+        &mut self,
+        tail_timeout: Duration,
+        cancel: &Cancel,
+    ) -> io::Result<[u8; 128]> {
+        self.read_record(None, tail_timeout, cancel)
+    }
+
+    fn read_record(
+        &mut self,
+        mut deadline: Option<Instant>,
+        tail_timeout: Duration,
+        cancel: &Cancel,
+    ) -> io::Result<[u8; 128]> {
         if self.1.cancelled() {
             return cancel.reject(io::ErrorKind::Interrupted);
         }
@@ -400,8 +423,12 @@ impl Reader {
                     return cancel.reject(io::ErrorKind::UnexpectedEof);
                 }
                 used += n;
+                if used < b.len() && deadline.is_none() {
+                    // A partial STOP must finish within one fixed IO budget.
+                    deadline = Some(Instant::now() + tail_timeout);
+                }
             }
-            timely(cancel, Instant::now(), deadline)?;
+            check_io(cancel, Instant::now(), deadline)?;
             Ok(b)
         })();
         if result.is_err() {
@@ -421,7 +448,7 @@ impl Reader {
                 &mut self.2,
                 &mut b,
                 false,
-                deadline,
+                Some(deadline),
                 cancel,
                 true,
             ) {
@@ -1422,4 +1449,71 @@ pub fn platform_tests(exe: &std::path::Path) -> io::Result<()> {
     }
     println!("PASS launch-and-setup-errors RAII");
     Ok(())
+}
+
+#[cfg(test)]
+mod stop_pipe_tests {
+    use super::*;
+
+    #[test]
+    fn idle_stop_survives_a_day_but_obeys_cancel() {
+        let cancel = Cancel::default();
+        let later = Instant::now() + Duration::from_secs(86_401);
+        check_io(&cancel, later, None).unwrap();
+        cancel.cancel();
+        assert_eq!(
+            check_io(&cancel, later, None).unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+    }
+
+    #[test]
+    fn idle_time_does_not_consume_stop_budget() {
+        let (mut reader, mut writer) = pipe(true).unwrap();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let end = Instant::now() + Duration::from_secs(2);
+            writer.write(&[7; 128], end, &Cancel::default()).unwrap();
+        });
+        let record = reader.stop_record(Duration::from_millis(20), &Cancel::default());
+        sender.join().unwrap();
+        assert_eq!(record.unwrap(), [7; 128]);
+    }
+
+    #[test]
+    fn partial_stop_times_out() {
+        let (mut reader, mut writer) = pipe(true).unwrap();
+        let end = Instant::now() + Duration::from_secs(2);
+        writer.write(&[7], end, &Cancel::default()).unwrap();
+        let err = reader
+            .stop_record(Duration::from_millis(30), &Cancel::default())
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn lost_stop_pipe_and_cancel_interrupt_idle_read() {
+        for lost in [true, false] {
+            let (mut reader, mut writer) = pipe(true).unwrap();
+            let cancel = Cancel::default();
+            let latch = cancel.clone();
+            let signal = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(30));
+                if lost {
+                    writer.close();
+                } else {
+                    latch.cancel();
+                }
+                writer
+            });
+            let err = reader
+                .stop_record(Duration::from_secs(2), &cancel)
+                .unwrap_err();
+            signal.join().unwrap();
+            assert!(cancel.cancelled());
+            if !lost {
+                assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+            }
+        }
+    }
 }
